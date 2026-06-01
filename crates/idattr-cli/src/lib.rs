@@ -23,7 +23,7 @@ use idattr_zkp::{
 use rand::{CryptoRng, RngCore};
 
 /// Everything a holder presents to a verifier to attribute an identity, revealing only predicates.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AttributionBundle {
     /// The issuer-signed credential (carries the public commitments).
     pub cred: IssuedCredential,
@@ -38,7 +38,7 @@ pub struct AttributionBundle {
 }
 
 /// Per-check outcome of verifying an [`AttributionBundle`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VerifyReport {
     /// Issuer Ed25519 signature over the credential is valid and matches the issuer id.
     pub issuer_ok: bool,
@@ -70,11 +70,22 @@ pub fn make_bundle<R: RngCore + CryptoRng>(
     min_age: u64,
     rng: &mut R,
 ) -> Result<AttributionBundle> {
+    let inclusion = smt.prove(&identity_key(&cred.public.subject));
+    make_bundle_with_inclusion(cred, secrets, inclusion, reference_year, min_age, rng)
+}
+
+/// Holder-side bundle builder when the inclusion proof was fetched from the registry service
+/// (the holder does not hold the registry tree). Combines that proof with locally-built ZK proofs.
+pub fn make_bundle_with_inclusion<R: RngCore + CryptoRng>(
+    cred: &IssuedCredential,
+    secrets: &HolderSecrets,
+    inclusion: SmtProof,
+    reference_year: u64,
+    min_age: u64,
+    rng: &mut R,
+) -> Result<AttributionBundle> {
     let gens = PedersenGens::default();
     let threshold_year = reference_year - min_age;
-
-    let key = identity_key(&cred.public.subject);
-    let inclusion = smt.prove(&key);
 
     let r_birth = scalar_from_canonical(&secrets.r_birth).ok_or_else(|| anyhow!("bad r_birth"))?;
     let age_proof = prove_age_at_least(&gens, secrets.birth_year, &r_birth, threshold_year, rng)

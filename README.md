@@ -60,6 +60,30 @@ holder bundle and verifies it — **8,177/8,177 adults** proven over-21 and full
 **1,823/1,823 genuine minors** unable to forge an over-21 proof (soundness), **0 anomalies**, and a
 never-enrolled "ghost" rejected by the non-inclusion check.
 
+## Service deployment (Docker compose)
+
+Three HTTP services + a one-shot acceptance client (`idattr-svc`):
+
+| Service | Endpoints |
+|---|---|
+| **issuer** (`:8081`) | `GET /key`, `POST /issue` |
+| **registry** (`:8082`) | `POST /enrol`, `GET /root`, `POST /prove`, `GET /anchor` |
+| **verifier** (`:8083`) | `POST /verify` |
+| **client** | one-shot: issue → enrol → prove → verify, asserts the result |
+
+```bash
+docker compose up --build --abort-on-container-exit --exit-code-from client
+```
+
+The client drives the full flow across the services and exits non-zero unless attribution verifies;
+it also runs a negative case (a never-enrolled "ghost" must fail the inclusion check). For a local
+(non-container) run: `idattr-svc issuer` / `registry` / `verifier` in three shells, then
+`idattr-svc client`.
+
+On-chain anchoring is wired as documented compose comments: attach `registry` to the running Teranode
+regtest network and provide its RPC. The broadcast itself needs a funded regtest key and is performed
+by the `scarcity-system/chain` tooling — see HONESTY below.
+
 ## Federation & on-chain anchoring
 
 `idattr-anchor` commits the epoch log of registry roots with **every** backend and checks they agree.
@@ -97,4 +121,5 @@ Merkle federation (registry root → anchor root) across two independent backend
 - [x] `idattr-cred` — signed document credentials + deterministic identity
 - [x] `idattr-anchor` — federated anchoring (vaa-merkle + independent backend)
 - [x] `idattr-cli` — E2E + 10k-corpus generalization + scale check
-- [ ] Docker-compose service deployment + live regtest anchoring (next)
+- [x] `idattr-svc` + Docker compose — issuer/registry/verifier services + acceptance client
+- [ ] Live on-chain broadcast of anchor roots (needs the Teranode regtest node + a funded key)

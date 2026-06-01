@@ -17,14 +17,15 @@ name = "idattr"
 path = "src/main.rs"
 
 [dependencies]
-idattr-smt = { path = "../idattr-smt" }
-idattr-zkp = { path = "../idattr-zkp" }
+idattr-smt = { path = "../idattr-smt", features = ["serde"] }
+idattr-zkp = { path = "../idattr-zkp", features = ["serde"] }
 idattr-cred = { path = "../idattr-cred" }
 clap = { workspace = true }
 rand = { workspace = true }
 rand_chacha = { workspace = true }
 sha2 = { workspace = true }
 anyhow = { workspace = true }
+serde = { workspace = true }
 
 [dev-dependencies]
 hex = { workspace = true }

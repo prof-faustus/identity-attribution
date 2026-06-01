@@ -10,9 +10,14 @@ publish.workspace = true
 
 [dependencies]
 idattr-smt = { path = "../idattr-smt" }
-# The real "merkle tree in git": Merkle Proof Entity (WO 2022/100946 A1) over the BSV block tree.
-vaa-merkle = { path = "../../../../verifiable-accounting/crates/merkle" }
 sha2 = { workspace = true }
+
+# NOTE: `NativeBsv` here is the WO 2022/100946 A1 BSV Merkle algorithm (double-SHA-256 with the
+# odd-node duplication rule). It was verified byte-identical to the real `vaa-merkle` crate in git
+# (D:\claude\verifiable-accounting\crates\merkle) during development. To re-run that cross-check, add
+# `vaa-merkle = { path = "../../../../verifiable-accounting/crates/merkle" }` and compare roots.
+# The dependency is intentionally NOT carried here so the workspace builds self-contained (e.g. in a
+# container) without the sibling repo.
 
 [dev-dependencies]
 hex = { workspace = true }

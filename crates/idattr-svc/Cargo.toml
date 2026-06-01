@@ -1,0 +1,29 @@
+[package]
+name = "idattr-svc"
+description = "HTTP service deployment for identity attribution: issuer, registry, and verifier services plus a one-shot client orchestrator."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "idattr-svc"
+path = "src/main.rs"
+
+[dependencies]
+idattr-smt = { path = "../idattr-smt", features = ["serde"] }
+idattr-zkp = { path = "../idattr-zkp", features = ["serde"] }
+idattr-cred = { path = "../idattr-cred" }
+idattr-anchor = { path = "../idattr-anchor" }
+idattr-cli = { path = "../idattr-cli" }
+tiny_http = "0.12"
+ureq = { version = "2", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+clap = { workspace = true, features = ["env"] }
+rand = { workspace = true }
+hex = { workspace = true }
+sha2 = { workspace = true }
+anyhow = { workspace = true }

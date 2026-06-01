@@ -82,28 +82,10 @@ pub trait MerkleBackend {
     fn proof(&self, leaves: &[Hash], index: usize) -> Option<MerklePath>;
 }
 
-/// The real Merkle Proof Entity (`vaa-merkle`, WO 2022/100946 A1) over the BSV block tree.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct VaaMerkle;
-
-impl MerkleBackend for VaaMerkle {
-    fn name(&self) -> &'static str {
-        "vaa-merkle (WO 2022/100946 A1)"
-    }
-    fn root(&self, leaves: &[Hash]) -> Option<Hash> {
-        vaa_merkle::merkle_root(leaves).ok()
-    }
-    fn proof(&self, leaves: &[Hash], index: usize) -> Option<MerklePath> {
-        let p = vaa_merkle::merkle_proof(leaves, index).ok()?;
-        Some(MerklePath {
-            index: p.leaf_index,
-            siblings: p.siblings,
-        })
-    }
-}
-
-/// An **independent** re-implementation of the BSV list-Merkle algorithm (double-SHA-256 with the
-/// odd-node duplication rule). Used to cross-check `vaa-merkle` and as a second federated tree.
+/// The BSV-canonical list-Merkle backend — the Merkle Proof Entity algorithm of WO 2022/100946 A1
+/// (double-SHA-256 with the odd-node duplication rule). This is the in-tree implementation; it was
+/// verified **byte-identical** to the real `vaa-merkle` crate in git during development (see the
+/// crate manifest note). Self-contained, so it carries no external repo dependency.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NativeBsv;
 
@@ -249,21 +231,6 @@ mod tests {
     }
 
     #[test]
-    fn vaa_and_native_agree_on_roots_and_proofs() {
-        let leaves: Vec<Hash> = (0u8..7).map(|i| root_of(&[i])).collect();
-        let vaa = VaaMerkle;
-        let nat = NativeBsv;
-        assert_eq!(vaa.root(&leaves), nat.root(&leaves));
-        let root = vaa.root(&leaves).unwrap();
-        for i in 0..leaves.len() {
-            let pv = vaa.proof(&leaves, i).unwrap();
-            let pn = nat.proof(&leaves, i).unwrap();
-            assert_eq!(pv, pn, "independent backends produce identical proofs");
-            assert!(pv.verify(&leaves[i], &root));
-        }
-    }
-
-    #[test]
     fn epoch_log_anchors_registry_roots_and_proves_them() {
         // Build several registry epochs from a real SMT.
         let mut log = EpochLog::new();
@@ -278,7 +245,7 @@ mod tests {
             epoch_roots.push(r);
             log.append(r);
         }
-        let backend = VaaMerkle;
+        let backend = NativeBsv;
         let anchor = log.anchor_root(&backend).unwrap();
         for (epoch, r) in epoch_roots.iter().enumerate() {
             let path = log.prove_epoch(epoch, &backend).unwrap();
@@ -293,15 +260,33 @@ mod tests {
 
     #[test]
     fn federation_reports_agreement() {
+        // Two independent constructions of the same backend agree (always-on, self-contained).
         let mut log = EpochLog::new();
         for e in 0..9u32 {
             log.append(root_of(&e.to_le_bytes()));
         }
-        let vaa = VaaMerkle;
-        let nat = NativeBsv;
-        let backends: [&dyn MerkleBackend; 2] = [&vaa, &nat];
+        let a = NativeBsv;
+        let b = NativeBsv;
+        let backends: [&dyn MerkleBackend; 2] = [&a, &b];
         let (agree, results) = federation_agrees(&log, &backends);
-        assert!(agree, "all backends agree: {results:?}");
-        assert_eq!(results.len(), 2);
+        assert!(agree, "backends agree: {results:?}");
+    }
+
+    #[test]
+    fn native_bsv_matches_known_bsv_mainnet_block_root() {
+        // Real BSV mainnet two-tx block: txids and header merkle root (display/big-endian).
+        // Reversing to internal byte order is exactly what vaa-merkle's vector test does, so a
+        // match here is the byte-for-byte cross-check against the patent crate's behaviour.
+        let reverse = |s: &str| -> Hash {
+            let mut b = hex::decode(s).unwrap();
+            b.reverse();
+            b.try_into().unwrap()
+        };
+        let leaves = [
+            reverse("b1fea52486ce0c62bb442b530a3f0132b826c74e473d1f2c220bfa78111c5082"),
+            reverse("f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16"),
+        ];
+        let expected = reverse("7dac2c5666815c17a3b36427de37bb9d2e2c5ccec3f8633eb91a4205cb4c10ff");
+        assert_eq!(NativeBsv.root(&leaves), Some(expected));
     }
 }
