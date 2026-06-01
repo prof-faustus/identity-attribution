@@ -1,0 +1,30 @@
+[package]
+name = "idattr-cli"
+description = "End-to-end identity-attribution flow (issue -> enrol -> prove -> verify) and a large-corpus generalization harness."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "idattr_flow"
+path = "src/lib.rs"
+
+[[bin]]
+name = "idattr"
+path = "src/main.rs"
+
+[dependencies]
+idattr-smt = { path = "../idattr-smt" }
+idattr-zkp = { path = "../idattr-zkp" }
+idattr-cred = { path = "../idattr-cred" }
+clap = { workspace = true }
+rand = { workspace = true }
+rand_chacha = { workspace = true }
+sha2 = { workspace = true }
+anyhow = { workspace = true }
+
+[dev-dependencies]
+hex = { workspace = true }

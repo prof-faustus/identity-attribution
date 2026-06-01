@@ -1,0 +1,5 @@
+# This host runs a TLS-inspecting middlebox; schannel cannot reach CRL/OCSP, so cargo's
+# crates.io fetch fails with CRYPT_E_NO_REVOCATION_CHECK. Disable the revocation check
+# (the same fix as git's http.sslRevoke / curl --ssl-no-revoke on this machine).
+[http]
+check-revoke = false

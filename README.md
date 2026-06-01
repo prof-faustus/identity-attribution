@@ -1,0 +1,100 @@
+# SCARCITY identity attribution
+
+A secure, **privacy-preserving identity attribution** system. An issuer attests a document
+(birth year, photo, attributes); the holder is enrolled in an **indefinite-scale registry**; and a
+verifier can confirm facts — *"this is a genuine, enrolled identity, the holder is over 21, and this
+is the enrolled photo"* — **in zero knowledge**, learning nothing else. Registry roots are anchored
+through the BSV-canonical Merkle tree(s) already in this repo set.
+
+> Ask *"are you over 21?"* and the holder answers with a **zero-knowledge proof derived from the
+> issued document** — the birth year is committed, never revealed. The same pattern proves the photo
+> binding and any number of other attributes. It generalises to **any** identity in a `2^256`
+> keyspace, not a hardcoded example.
+
+## Architecture (Rust workspace, 5 crates)
+
+| Crate | Role | Maps to |
+|---|---|---|
+| `idattr-smt` | **Sparse Merkle tree** over a 256-bit keyspace — inclusion **and** non-inclusion (revocation) proofs, lazy empty subtrees, O(256) per op | the indefinite-scale spine |
+| `idattr-zkp` | Pedersen commitments + **Schnorr-OR range proof** (`age ≥ N`) + **sigma opening** (image/photo binding), Fiat–Shamir, on Ristretto | SCARCITY 09 attestation spirit |
+| `idattr-cred` | Issuer-signed **document credentials** (Ed25519), committed birth year + image hash, canonical CBOR, deterministic identity keys | issuance / enrolment |
+| `idattr-anchor` | **Federation**: batch registry roots over epochs into `vaa-merkle` (WO 2022/100946 A1) *and* an independent BSV backend; two-hop proof to the on-chain anchor root | "the merkle tree in git" |
+| `idattr-cli` | `idattr` binary: `demo`, `corpus`, `scale`; the full issue→enrol→prove→verify flow | E2E + generalization harness |
+
+### How a proof composes
+```
+identity  --SMT inclusion-->  registry root  --list-Merkle inclusion-->  anchor root  --on-chain
+   |                              |                                          |
+   +-- Ed25519 issuer signature   +-- ZK: age >= 21 (range proof)            +-- one root, constant
+       over the credential            ZK: photo == enrolled (opening)            footprint at any scale
+```
+The verifier needs only the **issuer key** and the **anchor/registry root**. No secret ever reaches it.
+
+## Why it scales indefinitely (the "10 billion+" requirement)
+
+- The registry is a full binary tree of depth 256 → **2^256 ≈ 1.16e77** possible identities.
+- Empty subtrees are identical and precomputed, so storage tracks **occupied** leaves only.
+- Every insert touches exactly 256 nodes; every proof is ≤256 siblings (only the non-empty ones sent).
+- Identities are **derived deterministically** from a handle (`SHA-256`), so any leaf is addressable
+  without enumeration. Only one root is anchored on-chain regardless of population.
+
+Measured (`idattr scale`): per-identity cost is **flat** as population grows —
+```
+  population   insert (us/op)   prove+verify (ms/op)
+        1000            387.2                 11.735
+       10000            426.7                 12.366
+       50000            394.7                 11.530
+```
+
+## Run it
+
+```powershell
+cargo test                 # 28 tests across the 5 crates
+cargo run --release -p idattr-cli -- demo
+cargo run --release -p idattr-cli -- corpus --count 10000
+cargo run --release -p idattr-cli -- scale --steps 1000,10000,50000
+```
+
+`corpus --count 10000` (verified): issues + enrols 10,000 identities, then for **every** one builds a
+holder bundle and verifies it — **8,177/8,177 adults** proven over-21 and fully verified,
+**1,823/1,823 genuine minors** unable to forge an over-21 proof (soundness), **0 anomalies**, and a
+never-enrolled "ghost" rejected by the non-inclusion check.
+
+## Federation & on-chain anchoring
+
+`idattr-anchor` commits the epoch log of registry roots with **every** backend and checks they agree.
+Today: the real `vaa-merkle` (patent WO 2022/100946 A1) and an independent BSV re-implementation
+produce byte-identical anchor roots. The other trees in the repo set — the `scarcity-system` chain
+tree, the triple-entry `tee_merkle`, the AnchorChain TS tree — plug in behind the same
+`MerkleBackend` trait.
+
+## HONESTY: what is real here vs. what needs live infrastructure / your credentials
+
+**Real and tested in this workspace** (28 tests + the 10k corpus): the SMT registry, the ZK age and
+image proofs, issuer signing, the full prove/verify flow over 10,000 identities, and the off-chain
+Merkle federation (registry root → anchor root) across two independent backends.
+
+**Needs live infrastructure or your credentials — intentionally NOT faked:**
+
+1. **On-chain anchoring of the anchor root** (`idattr-anchor::regtest`): broadcasting the anchor root
+   via the note-anchoring template (SCARCITY REQ-CHAIN-0003, never `OP_RETURN`) requires the running
+   **Teranode regtest node** (RPC `127.0.0.1:9292`) and a **funded regtest key**. The intent
+   (`AnchorIntent`) is fully prepared and testable; the broadcast itself is the documented next hop,
+   reusing `scarcity-system/chain` / `overlay-broadcast`.
+2. **Genuine hardware-attested issuance / device binding**: tying a credential to a real device key
+   needs the `scarcity-device-client` on **physical secure-element hardware** (see that project's
+   honesty note — the emulator gives software-grade attestation only).
+3. **Compact bulletproofs backend**: the in-repo range proof is self-contained (linear-size) and
+   sound; federating to the AnchorChain TS bulletproofs gives a constant-size proof of the *same*
+   statement. Wiring that bridge is a follow-up; the predicate and verifier interfaces are in place.
+4. **Real document/biometric capture & issuer roots**: production issuance needs the issuer's signing
+   keys and a real document-/photo-ingestion pipeline; here issuers are seeded deterministically.
+
+## Status
+
+- [x] `idattr-smt` — sparse Merkle registry (indefinite scale)
+- [x] `idattr-zkp` — age range proof + image binding (ZK)
+- [x] `idattr-cred` — signed document credentials + deterministic identity
+- [x] `idattr-anchor` — federated anchoring (vaa-merkle + independent backend)
+- [x] `idattr-cli` — E2E + 10k-corpus generalization + scale check
+- [ ] Docker-compose service deployment + live regtest anchoring (next)

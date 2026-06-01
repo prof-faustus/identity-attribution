@@ -1,0 +1,23 @@
+[package]
+name = "idattr-smt"
+description = "Indefinite-scale sparse Merkle tree (256-bit keyspace) with inclusion and non-inclusion proofs — the identity-attribution registry spine."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sha2 = { workspace = true }
+serde = { workspace = true, optional = true }
+
+[features]
+default = []
+serde = ["dep:serde"]
+
+[dev-dependencies]
+hex = { workspace = true }
+proptest = { workspace = true }
+rand = { workspace = true }
+rand_chacha = { workspace = true }

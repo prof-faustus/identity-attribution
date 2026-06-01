@@ -1,0 +1,22 @@
+[package]
+name = "idattr-cred"
+description = "Issuer-signed document credentials for identity attribution: deterministic identity keys, Pedersen-committed attributes (birth year, image hash), canonical CBOR, Ed25519 issuer signatures."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+idattr-smt = { path = "../idattr-smt" }
+idattr-zkp = { path = "../idattr-zkp" }
+ed25519-dalek = "2"
+ciborium = { workspace = true }
+sha2 = { workspace = true }
+serde = { workspace = true }
+rand = { workspace = true }
+
+[dev-dependencies]
+rand_chacha = { workspace = true }
+hex = { workspace = true }

@@ -1,0 +1,18 @@
+[package]
+name = "idattr-anchor"
+description = "Anchoring federation: batch identity-registry roots over epochs into the BSV-canonical Merkle tree(s) (vaa-merkle and an independent backend) and expose proofs linking any registry root to the on-chain anchor."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+idattr-smt = { path = "../idattr-smt" }
+# The real "merkle tree in git": Merkle Proof Entity (WO 2022/100946 A1) over the BSV block tree.
+vaa-merkle = { path = "../../../../verifiable-accounting/crates/merkle" }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+hex = { workspace = true }
