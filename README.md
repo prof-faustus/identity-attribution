@@ -100,11 +100,12 @@ Merkle federation (registry root → anchor root) across two independent backend
 
 **Needs live infrastructure or your credentials — intentionally NOT faked:**
 
-1. **On-chain anchoring of the anchor root** (`idattr-anchor::regtest`): broadcasting the anchor root
-   via the note-anchoring template (SCARCITY REQ-CHAIN-0003, never `OP_RETURN`) requires the running
-   **Teranode regtest node** (RPC `127.0.0.1:9292`) and a **funded regtest key**. The intent
-   (`AnchorIntent`) is fully prepared and testable; the broadcast itself is the documented next hop,
-   reusing `scarcity-system/chain` / `overlay-broadcast`.
+1. **On-chain anchoring of the anchor root** — **DONE** (companion `idattr-onchain`). The anchor root
+   is broadcast via the note-anchoring template (SCARCITY REQ-CHAIN-0003, **never `OP_RETURN`**): the
+   32-byte root rides as pushdata + `OP_DROP` ahead of a native P2PKH spend tail, so the commitment
+   output is itself the spendable possession outpoint (REQ-CHAIN-0001/0002, REQ-CHAIN-0051,
+   REQ-BUILD-0010). Verified live against the Teranode regtest node (RPC `127.0.0.1:9292`) with a
+   funded regtest key — accepted by `sendrawtransaction` and mined; see `idattr-onchain/ANCHOR_RECEIPT.md`.
 2. **Genuine hardware-attested issuance / device binding**: tying a credential to a real device key
    needs the `scarcity-device-client` on **physical secure-element hardware** (see that project's
    honesty note — the emulator gives software-grade attestation only).
@@ -122,7 +123,8 @@ Merkle federation (registry root → anchor root) across two independent backend
 - [x] `idattr-anchor` — federated anchoring (vaa-merkle + independent backend)
 - [x] `idattr-cli` — E2E + 10k-corpus generalization + scale check
 - [x] `idattr-svc` + Docker compose — issuer/registry/verifier services + acceptance client
-- [x] Live on-chain broadcast of anchor roots — **done** (Teranode regtest). See the companion
-      `idattr-onchain` crate and its `ANCHOR_RECEIPT.md`: a real registry root
-      `700e28d3…41d74d4` committed in tx `1a6b2af7…87c1e`, mined into block 207, spending a 50 BSV
-      coinbase with a node-accepted BIP143/FORKID signature.
+- [x] Live on-chain broadcast of anchor roots — **done** (Teranode regtest), via the note-anchoring
+      template (**no `OP_RETURN`**). See the companion `idattr-onchain` crate and its
+      `ANCHOR_RECEIPT.md`: a real registry root `700e28d3…41d74d4` committed in tx `068093ae…97840580`
+      as a spendable `<root> OP_DROP <P2PKH>` possession outpoint, mined into block 309 (`num_tx = 2`)
+      with a node-accepted BIP143/FORKID signature.
