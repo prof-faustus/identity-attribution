@@ -421,4 +421,52 @@ mod tests {
         // a different measurement gives a different cert
         assert_ne!(d.device_cert(), device_cert_commitment(&d.device_pub(), &[0x00; 32]));
     }
+
+    fn hx32(s: &str) -> [u8; 32] {
+        hex::decode(s).unwrap().as_slice().try_into().unwrap()
+    }
+
+    /// Cross-implementation known-answer vector produced by the standalone **`tee-sim`** simulator
+    /// (`Property/tee-sim`, its `kat` command + pinned lib test). A real device-client / TEE
+    /// produces quotes off-device; this proves the simulator's wire format is byte-for-byte
+    /// compatible with THIS verifier — the simulator's Ed25519 signatures verify here under a body
+    /// reconstructed from the quote fields. Vector: dk_seed=01×32, measurement=7e×32, root_seed=42×32.
+    #[test]
+    fn interop_kat_from_tee_sim_verifies() {
+        let measurement = [0x7e_u8; 32];
+        let device_pub = hx32("8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c");
+        let root_pub = hx32("2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12");
+        let attest_sig = hex::decode("d95164bdf1b2c9999c7fcb084f02a4c7474f7615dd94b0e1bcbd27a2954e0ce16b65670d867aef539ad15d76fd30712ba1418a370b2181e4a235651d907cae0f").unwrap();
+        let binding_sig = hex::decode("0f2f41fb63cc1acd672f0be23ed1069f4a43158a04c9f0143af68fe69f32006d368efed4c333fc9628ac705b7a3bc82a737f8334e0408d7cc5209a7a61913503").unwrap();
+        let nonce = b"idattr-kat-nonce";
+        let transcript = b"idattr-kat-transcript";
+
+        let policy = AttestationPolicy {
+            measurement_allowlist: vec![measurement],
+            root: AttestationRootKey::from_bytes(&root_pub).unwrap(),
+        };
+        let att = Attestation {
+            measurement,
+            device_pub,
+            nonce: nonce.to_vec(),
+            non_exportable: true,
+            signature: attest_sig,
+        };
+        assert!(
+            verify_attestation(&att, &policy, nonce).is_ok(),
+            "a tee-sim attestation quote must verify under idattr-device"
+        );
+
+        // the device cert the simulator reports matches this crate's commitment over the same inputs
+        let expected_cert = device_cert_commitment(&device_pub, &measurement);
+        assert_eq!(
+            hex::encode(expected_cert),
+            "467c88c3034146ef5a3b993156a3ceac61501696dd6783a6b36c3bf1c037fd58"
+        );
+        let binding = DeviceBinding { attestation: att, binding_sig };
+        assert!(
+            verify_binding(&binding, &policy, nonce, transcript, &expected_cert).is_ok(),
+            "a tee-sim device binding must verify under idattr-device"
+        );
+    }
 }

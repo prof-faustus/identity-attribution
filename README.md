@@ -119,7 +119,10 @@ Merkle federation (registry root → anchor root) across two independent backend
    keys, **not** a secure element. Genuine non-exportability + a hardware-rooted attestation chain
    require the `scarcity-device-client` (Android StrongBox/TEE) on **physical secure-element
    hardware**, with the vendor attestation root verified off-device. The real quotes plug into this
-   same verifier interface.
+   same verifier interface. A runnable software stand-in for that device lives in the companion
+   `tee-sim` repo (a *simulated* TEE, CLI + HTTP), wire-compatible with `idattr-device` and pinned by
+   a cross-repo known-answer vector. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how all
+   three boundaries fit together.
 3. **Compact bulletproofs backend** — **DONE** (the bridge is wired). The in-repo range proof is
    self-contained and linear-size (32 `BitProof`s); the AnchorChain TS bulletproofs give a
    *logarithmic* proof of the *same* age statement. `anchorchain/packages/privacy/src/agebridge.ts`
