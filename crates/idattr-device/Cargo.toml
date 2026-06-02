@@ -1,0 +1,20 @@
+[package]
+name = "idattr-device"
+description = "Device binding for identity attribution: a hardware-attestation interface (measurement allowlist, fresh-nonce quote, non-exportable device key, attestation-root signature) and a presentation-binding that ties a ZK attribution presentation to an attested, issuer-certified device. Emulated SEE here is software-grade; genuine attestation needs the scarcity-device-client on real secure-element hardware."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ed25519-dalek = "2"
+sha2 = { workspace = true }
+serde = { workspace = true }
+rand = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+rand_chacha = { workspace = true }
+hex = { workspace = true }

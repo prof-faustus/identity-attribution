@@ -14,6 +14,7 @@
 
 use anyhow::{anyhow, Result};
 use idattr_cred::{identity_key, leaf_value, HolderSecrets, IssuedCredential, IssuerVerifyingKey};
+use idattr_device::{verify_binding, AttestationPolicy, DeviceBinding, SoftwareDeviceSee};
 use idattr_smt::{LeafValue, Proof as SmtProof, Smt};
 use idattr_zkp::{
     point_from_bytes, prove_age_at_least, prove_image_binding, scalar_from_bytes32,
@@ -141,10 +142,96 @@ pub fn verify_bundle(
     }
 }
 
+// ---- Device-bound presentation -----------------------------------------------------------------
+//
+// An [`AttributionBundle`] proves enrolment + the predicates but says nothing about WHICH device
+// presents it: a leaked credential + blindings could be replayed from anywhere. A device-bound
+// presentation additionally ties the exact bundle, under a verifier-supplied fresh nonce, to a
+// hardware-attested non-exportable device key that the issuer certified at issuance
+// (`cred.public.device_cert`). See `idattr-device` for the attestation/binding interface and its
+// honesty boundary (the in-repo SEE is software-grade; genuine attestation needs the
+// `scarcity-device-client` on real secure-element hardware).
+
+/// A bundle plus the holder's device binding over it.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct DeviceBoundBundle {
+    /// The attribution bundle (the presentation that is bound).
+    pub bundle: AttributionBundle,
+    /// The device's attestation + signature over the presentation transcript and the fresh nonce.
+    pub binding: DeviceBinding,
+}
+
+/// Per-check outcome of verifying a [`DeviceBoundBundle`]: the base bundle checks plus the device.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DeviceVerifyReport {
+    /// The base attribution checks (issuer, inclusion, age, image).
+    pub base: VerifyReport,
+    /// Attestation valid (genuine SEE, allowlisted measurement, non-exportable, fresh nonce), the
+    /// binding signature is by that attested device, and it is the credential's enrolled device.
+    pub device_ok: bool,
+}
+
+impl DeviceVerifyReport {
+    /// True iff every base check passed **and** the device binding is valid.
+    #[must_use]
+    pub fn all_ok(&self) -> bool {
+        self.base.all_ok() && self.device_ok
+    }
+}
+
+/// Deterministic transcript bound by the device: the canonical CBOR of the bundle. Tampering any
+/// part of the bundle changes the transcript and so breaks the binding signature.
+fn presentation_transcript(bundle: &AttributionBundle) -> Vec<u8> {
+    let mut buf = Vec::new();
+    ciborium::into_writer(bundle, &mut buf).expect("CBOR encoding of bundle is infallible");
+    buf
+}
+
+/// Holder side: build an attribution bundle and bind it to `see` under the verifier's `nonce`.
+#[allow(clippy::too_many_arguments)]
+pub fn make_device_bound_bundle<R: RngCore + CryptoRng>(
+    cred: &IssuedCredential,
+    secrets: &HolderSecrets,
+    smt: &Smt,
+    reference_year: u64,
+    min_age: u64,
+    see: &SoftwareDeviceSee,
+    nonce: &[u8],
+    rng: &mut R,
+) -> Result<DeviceBoundBundle> {
+    let bundle = make_bundle(cred, secrets, smt, reference_year, min_age, rng)?;
+    let binding = see.bind(nonce, &presentation_transcript(&bundle));
+    Ok(DeviceBoundBundle { bundle, binding })
+}
+
+/// Verifier side: check the base bundle and the device binding. `device_ok` is true only when the
+/// credential is device-bound (`device_cert` present) and the binding verifies against it under the
+/// fresh `expected_nonce` and the attestation `policy`.
+pub fn verify_device_bound_bundle(
+    dbb: &DeviceBoundBundle,
+    issuer_vk: &IssuerVerifyingKey,
+    root: &[u8; 32],
+    reference_year: u64,
+    min_age: u64,
+    policy: &AttestationPolicy,
+    expected_nonce: &[u8],
+) -> DeviceVerifyReport {
+    let base = verify_bundle(&dbb.bundle, issuer_vk, root, reference_year, min_age);
+    let transcript = presentation_transcript(&dbb.bundle);
+    let device_ok = match dbb.bundle.cred.public.device_cert {
+        Some(cert) => {
+            verify_binding(&dbb.binding, policy, expected_nonce, &transcript, &cert).is_ok()
+        }
+        None => false, // not a device-bound credential: nothing to bind to
+    };
+    DeviceVerifyReport { base, device_ok }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use idattr_cred::Issuer;
+    use idattr_device::device_cert_commitment;
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
 
@@ -219,5 +306,193 @@ mod tests {
         let report = verify_bundle(&bundle, &issuer.verifying_key(), &root, 2026, 21);
         assert!(!report.inclusion_ok);
         assert!(!report.all_ok());
+    }
+
+    // ---- device-bound presentation ----
+
+    fn device_see(seed: u64) -> SoftwareDeviceSee {
+        let mut drng = ChaCha20Rng::seed_from_u64(seed);
+        // measurement = an allowlisted app build; attestation root = the platform root seed
+        SoftwareDeviceSee::new([0x7e; 32], [0x42; 32], &mut drng)
+    }
+
+    fn issue_enrol_device(
+        rng: &mut ChaCha20Rng,
+        issuer: &Issuer,
+        smt: &mut Smt,
+        see: &SoftwareDeviceSee,
+        subject: &[u8],
+        birth_year: u64,
+    ) -> (IssuedCredential, HolderSecrets) {
+        let (cred, secrets) = issuer.issue_with_device(
+            subject,
+            birth_year,
+            [42u8; 32],
+            vec![],
+            1,
+            1_700_000_000,
+            see.device_cert(),
+            rng,
+        );
+        enrol(smt, &cred);
+        (cred, secrets)
+    }
+
+    fn policy(see: &SoftwareDeviceSee) -> AttestationPolicy {
+        AttestationPolicy {
+            measurement_allowlist: vec![see.measurement()],
+            root: see.attestation_root(),
+        }
+    }
+
+    #[test]
+    fn device_bound_flow_verifies() {
+        let mut rng = ChaCha20Rng::seed_from_u64(20);
+        let issuer = Issuer::from_seed([5u8; 32]);
+        let mut smt = Smt::new();
+        let see = device_see(100);
+        let (cred, secrets) =
+            issue_enrol_device(&mut rng, &issuer, &mut smt, &see, b"passport:dev:1", 1990);
+        let root = smt.root();
+
+        let nonce = b"fresh-verifier-challenge";
+        let dbb =
+            make_device_bound_bundle(&cred, &secrets, &smt, 2026, 21, &see, nonce, &mut rng).unwrap();
+        let rep = verify_device_bound_bundle(
+            &dbb,
+            &issuer.verifying_key(),
+            &root,
+            2026,
+            21,
+            &policy(&see),
+            nonce,
+        );
+        assert!(rep.base.all_ok(), "{:?}", rep.base);
+        assert!(rep.device_ok);
+        assert!(rep.all_ok());
+    }
+
+    #[test]
+    fn replayed_presentation_rejected() {
+        let mut rng = ChaCha20Rng::seed_from_u64(21);
+        let issuer = Issuer::from_seed([5u8; 32]);
+        let mut smt = Smt::new();
+        let see = device_see(101);
+        let (cred, secrets) =
+            issue_enrol_device(&mut rng, &issuer, &mut smt, &see, b"passport:dev:2", 1985);
+        let root = smt.root();
+
+        let dbb =
+            make_device_bound_bundle(&cred, &secrets, &smt, 2026, 21, &see, b"nonce-A", &mut rng)
+                .unwrap();
+        // verifier demands a different fresh nonce -> replay rejected at attestation
+        let rep = verify_device_bound_bundle(
+            &dbb,
+            &issuer.verifying_key(),
+            &root,
+            2026,
+            21,
+            &policy(&see),
+            b"nonce-B",
+        );
+        assert!(rep.base.all_ok());
+        assert!(!rep.device_ok);
+        assert!(!rep.all_ok());
+    }
+
+    #[test]
+    fn tampered_presentation_breaks_binding() {
+        let mut rng = ChaCha20Rng::seed_from_u64(22);
+        let issuer = Issuer::from_seed([5u8; 32]);
+        let mut smt = Smt::new();
+        let see = device_see(102);
+        let (cred, secrets) =
+            issue_enrol_device(&mut rng, &issuer, &mut smt, &see, b"passport:dev:3", 1980);
+        let root = smt.root();
+
+        let nonce = b"challenge";
+        let mut dbb =
+            make_device_bound_bundle(&cred, &secrets, &smt, 2026, 21, &see, nonce, &mut rng).unwrap();
+        // swap the revealed photo after binding: transcript changes -> binding breaks (and image_ok fails)
+        dbb.bundle.revealed_image_hash = [0u8; 32];
+        let rep = verify_device_bound_bundle(
+            &dbb,
+            &issuer.verifying_key(),
+            &root,
+            2026,
+            21,
+            &policy(&see),
+            nonce,
+        );
+        assert!(!rep.device_ok);
+        assert!(!rep.all_ok());
+    }
+
+    #[test]
+    fn presentation_from_wrong_device_rejected() {
+        let mut rng = ChaCha20Rng::seed_from_u64(23);
+        let issuer = Issuer::from_seed([5u8; 32]);
+        let mut smt = Smt::new();
+        let enrolled = device_see(103);
+        let attacker = device_see(104); // different device key, same allowlisted measurement
+        let (cred, secrets) =
+            issue_enrol_device(&mut rng, &issuer, &mut smt, &enrolled, b"passport:dev:4", 1990);
+        let root = smt.root();
+
+        // attacker holds the (leaked) credential + secrets and binds with ITS device
+        let nonce = b"challenge";
+        let dbb = make_device_bound_bundle(
+            &cred, &secrets, &smt, 2026, 21, &attacker, nonce, &mut rng,
+        )
+        .unwrap();
+        // verifier uses a policy trusting the same root; the binding is cryptographically valid for
+        // the attacker's key, but the credential names the ENROLLED device -> cert mismatch -> reject
+        let rep = verify_device_bound_bundle(
+            &dbb,
+            &issuer.verifying_key(),
+            &root,
+            2026,
+            21,
+            &policy(&attacker),
+            nonce,
+        );
+        assert!(rep.base.all_ok(), "the leaked credential still passes the base checks");
+        assert!(!rep.device_ok, "but it is not bound to the enrolled device");
+        assert!(!rep.all_ok());
+        // sanity: the credential's enrolled cert is the enrolled device's, not the attacker's
+        assert_eq!(
+            cred.public.device_cert,
+            Some(device_cert_commitment(&enrolled.device_pub(), &enrolled.measurement()))
+        );
+    }
+
+    #[test]
+    fn off_allowlist_measurement_rejected() {
+        let mut rng = ChaCha20Rng::seed_from_u64(24);
+        let issuer = Issuer::from_seed([5u8; 32]);
+        let mut smt = Smt::new();
+        let see = device_see(105);
+        let (cred, secrets) =
+            issue_enrol_device(&mut rng, &issuer, &mut smt, &see, b"passport:dev:5", 1990);
+        let root = smt.root();
+
+        let nonce = b"challenge";
+        let dbb =
+            make_device_bound_bundle(&cred, &secrets, &smt, 2026, 21, &see, nonce, &mut rng).unwrap();
+        // verifier's policy allowlists a DIFFERENT measurement -> attestation (and device) rejected
+        let strict_policy = AttestationPolicy {
+            measurement_allowlist: vec![[0x00; 32]],
+            root: see.attestation_root(),
+        };
+        let rep = verify_device_bound_bundle(
+            &dbb,
+            &issuer.verifying_key(),
+            &root,
+            2026,
+            21,
+            &strict_policy,
+            nonce,
+        );
+        assert!(!rep.device_ok);
     }
 }

@@ -4,6 +4,7 @@
 //! * `corpus` — generate N identities (default 10_000), enrol all, and prove+verify each, showing
 //!              the system generalises to *any* identity, not a hardcoded example.
 //! * `scale`  — show that per-identity cost is flat as the population grows (the indefinite-scale claim).
+//! * `device` — bind a presentation to an attested device; show replay and leaked-credential rejection.
 
 #![forbid(unsafe_code)]
 
@@ -12,7 +13,8 @@ use std::time::Instant;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use idattr_cred::{identity_key, leaf_value, IssuedCredential, Issuer};
-use idattr_flow::{make_bundle, verify_bundle};
+use idattr_device::{AttestationPolicy, SoftwareDeviceSee};
+use idattr_flow::{make_bundle, make_device_bound_bundle, verify_bundle, verify_device_bound_bundle};
 use idattr_smt::Smt;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha20Rng;
@@ -51,6 +53,8 @@ enum Cmd {
         #[arg(long, default_value_t = 1)]
         seed: u64,
     },
+    /// Device-bound presentation: bind a proof to an attested device and show replay/leak rejection.
+    Device,
 }
 
 fn hx(b: &[u8]) -> String {
@@ -67,6 +71,7 @@ fn main() -> Result<()> {
             min_age,
         } => corpus(count, seed, year, min_age),
         Cmd::Scale { steps, seed } => scale(&steps, seed),
+        Cmd::Device => device_demo(),
     }
 }
 
@@ -125,6 +130,101 @@ fn tick(b: bool) -> char {
     } else {
         ' '
     }
+}
+
+fn device_demo() -> Result<()> {
+    let mut rng = ChaCha20Rng::seed_from_u64(2024);
+    let issuer = Issuer::from_seed([5u8; 32]);
+    let mut smt = Smt::new();
+
+    println!("== SCARCITY identity attribution — device-bound presentation ==\n");
+    println!("NOTE: the SEE here is a SOFTWARE emulation (idattr-device). It exercises the exact");
+    println!("attestation + binding interface and the verifier's checks, but it is NOT a genuine");
+    println!("hardware attestation — that needs the scarcity-device-client on real secure-element");
+    println!("hardware (StrongBox/TEE) with the vendor attestation root verified off-device.\n");
+
+    // The holder enrols an attested device; the issuer certifies it into the credential.
+    let see = SoftwareDeviceSee::new([0x7e; 32], [0x42; 32], &mut rng);
+    let subject = b"passport:GBR:990143726";
+    let image_hash = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(b"alice-photo.jpg").into()
+    };
+    let (cred, secrets) = issuer.issue_with_device(
+        subject,
+        1990,
+        image_hash,
+        vec![("doc_type".into(), "passport".into())],
+        1,
+        1_700_000_000,
+        see.device_cert(),
+        &mut rng,
+    );
+    smt.insert(&identity_key(subject), &leaf_value(&cred));
+    let root = smt.root();
+
+    println!("issuer id        : {}", hx(&issuer.id()));
+    println!("device pubkey    : {}", hx(&see.device_pub()));
+    println!("device measurement: {}", hx(&see.measurement()));
+    println!("credential device_cert: {}", hx(&see.device_cert()));
+    println!("registry root    : {}\n", hx(&root));
+
+    // The verifier issues a fresh challenge; the holder binds the presentation to the device.
+    let policy = AttestationPolicy {
+        measurement_allowlist: vec![see.measurement()],
+        root: see.attestation_root(),
+    };
+    let nonce = b"verifier-fresh-challenge-0x9f3a";
+
+    let dbb = make_device_bound_bundle(&cred, &secrets, &smt, 2026, 21, &see, nonce, &mut rng)?;
+    let rep =
+        verify_device_bound_bundle(&dbb, &issuer.verifying_key(), &root, 2026, 21, &policy, nonce);
+    println!("Honest, on-device, fresh presentation:");
+    println!("  [{}] issuer signature genuine", tick(rep.base.issuer_ok));
+    println!("  [{}] enrolled in registry", tick(rep.base.inclusion_ok));
+    println!("  [{}] age >= 21 in 2026 (ZK)", tick(rep.base.age_ok));
+    println!("  [{}] presented photo == enrolled (ZK)", tick(rep.base.image_ok));
+    println!("  [{}] device attested + bound to THIS enrolled device, fresh nonce", tick(rep.device_ok));
+    println!("  => {}\n", if rep.all_ok() { "VERIFIED" } else { "REJECTED" });
+    anyhow::ensure!(rep.all_ok(), "honest device-bound presentation should verify");
+
+    // Attack 1: replay the same presentation under a different (stale) verifier nonce.
+    let replay = verify_device_bound_bundle(
+        &dbb,
+        &issuer.verifying_key(),
+        &root,
+        2026,
+        21,
+        &policy,
+        b"a-different-challenge",
+    );
+    println!("Replay with a stale nonce: device_ok = {} (expected: false)", replay.device_ok);
+    anyhow::ensure!(!replay.device_ok, "replayed presentation must be rejected");
+
+    // Attack 2: a leaked credential + secrets presented from a DIFFERENT device.
+    let attacker = SoftwareDeviceSee::new([0x7e; 32], [0x42; 32], &mut rng);
+    let stolen = make_device_bound_bundle(&cred, &secrets, &smt, 2026, 21, &attacker, nonce, &mut rng)?;
+    let stolen_rep = verify_device_bound_bundle(
+        &stolen,
+        &issuer.verifying_key(),
+        &root,
+        2026,
+        21,
+        &policy,
+        nonce,
+    );
+    println!(
+        "Leaked credential from another device: base.all_ok = {}, device_ok = {} (expected: true, false)",
+        stolen_rep.base.all_ok(),
+        stolen_rep.device_ok
+    );
+    anyhow::ensure!(
+        stolen_rep.base.all_ok() && !stolen_rep.device_ok,
+        "a leaked credential must pass base checks but fail device binding"
+    );
+
+    println!("\nDevice binding holds: presentations are tied to the enrolled, attested device and to a fresh challenge.");
+    Ok(())
 }
 
 #[allow(clippy::cast_precision_loss)]

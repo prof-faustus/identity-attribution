@@ -7,6 +7,7 @@ members = [
     "crates/idattr-cli",
     "crates/idattr-anchor",
     "crates/idattr-svc",
+    "crates/idattr-device",
 ]
 
 [workspace.package]

@@ -45,6 +45,11 @@ pub struct PublicCredential {
     pub c_birth: [u8; 32],
     /// Pedersen commitment to the image/photo hash (compressed Ristretto).
     pub c_image: [u8; 32],
+    /// Optional device binding: the `device_cert_commitment(device_pub, measurement)` of the
+    /// holder's enrolled, attested device (see `idattr-device`). When `Some`, a verifier should
+    /// require a device-bound presentation from exactly that device; when `None`, the credential is
+    /// not device-bound.
+    pub device_cert: Option<[u8; 32]>,
     /// Arbitrary cleartext attributes, sorted by key (canonical).
     pub attributes: Vec<(String, String)>,
 }
@@ -130,8 +135,10 @@ impl Issuer {
         Sha256::digest(self.verifying_key().to_bytes()).into()
     }
 
-    /// Issue a credential. Commits `birth_year` and `image_hash` with fresh blindings, signs the
-    /// canonical digest, and returns the issued credential plus the holder's secrets.
+    /// Issue a credential (not device-bound). Commits `birth_year` and `image_hash` with fresh
+    /// blindings, signs the canonical digest, and returns the issued credential plus the holder's
+    /// secrets.
+    #[allow(clippy::too_many_arguments)]
     pub fn issue<R: RngCore + CryptoRng>(
         &self,
         subject: &[u8],
@@ -140,6 +147,51 @@ impl Issuer {
         attributes: Vec<(String, String)>,
         policy_version: u64,
         issued_epoch: u64,
+        rng: &mut R,
+    ) -> (IssuedCredential, HolderSecrets) {
+        self.issue_inner(
+            subject, birth_year, image_hash, attributes, policy_version, issued_epoch, None, rng,
+        )
+    }
+
+    /// Issue a **device-bound** credential: identical to [`Issuer::issue`] but the credential also
+    /// commits to the holder's enrolled, attested device via `device_cert` (the
+    /// `idattr_device::device_cert_commitment` of that device). A verifier should then require a
+    /// device-bound presentation from exactly that device.
+    #[allow(clippy::too_many_arguments)]
+    pub fn issue_with_device<R: RngCore + CryptoRng>(
+        &self,
+        subject: &[u8],
+        birth_year: u64,
+        image_hash: [u8; 32],
+        attributes: Vec<(String, String)>,
+        policy_version: u64,
+        issued_epoch: u64,
+        device_cert: [u8; 32],
+        rng: &mut R,
+    ) -> (IssuedCredential, HolderSecrets) {
+        self.issue_inner(
+            subject,
+            birth_year,
+            image_hash,
+            attributes,
+            policy_version,
+            issued_epoch,
+            Some(device_cert),
+            rng,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn issue_inner<R: RngCore + CryptoRng>(
+        &self,
+        subject: &[u8],
+        birth_year: u64,
+        image_hash: [u8; 32],
+        attributes: Vec<(String, String)>,
+        policy_version: u64,
+        issued_epoch: u64,
+        device_cert: Option<[u8; 32]>,
         rng: &mut R,
     ) -> (IssuedCredential, HolderSecrets) {
         let r_birth = idattr_zkp::random_blinding(rng);
@@ -153,13 +205,14 @@ impl Issuer {
         attributes.sort();
 
         let public = PublicCredential {
-            schema_version: 1,
+            schema_version: 2,
             issuer: self.id(),
             subject: subject.to_vec(),
             policy_version,
             issued_epoch,
             c_birth: c_birth.compress().to_bytes(),
             c_image: c_image.compress().to_bytes(),
+            device_cert,
             attributes,
         };
         let sig: Signature = self.signing.sign(&public.digest());
@@ -219,6 +272,28 @@ mod tests {
         assert!(verify_issuer_sig(&cred, &iss.verifying_key()));
         assert_eq!(secrets.birth_year, 1990);
         assert_eq!(cred.public.issuer, iss.id());
+    }
+
+    #[test]
+    fn device_bound_credential_embeds_cert_and_verifies() {
+        let mut rng = ChaCha20Rng::seed_from_u64(11);
+        let iss = issuer();
+        let device_cert = [0x5a_u8; 32];
+        let (cred, _) = iss.issue_with_device(
+            b"passport:dev",
+            1990,
+            [3u8; 32],
+            vec![],
+            1,
+            1,
+            device_cert,
+            &mut rng,
+        );
+        assert_eq!(cred.public.device_cert, Some(device_cert));
+        assert!(verify_issuer_sig(&cred, &iss.verifying_key()));
+        // a device-less issue leaves the binding empty
+        let (plain, _) = iss.issue(b"passport:plain", 1990, [3u8; 32], vec![], 1, 1, &mut rng);
+        assert_eq!(plain.public.device_cert, None);
     }
 
     #[test]

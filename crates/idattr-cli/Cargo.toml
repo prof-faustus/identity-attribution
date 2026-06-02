@@ -20,12 +20,14 @@ path = "src/main.rs"
 idattr-smt = { path = "../idattr-smt", features = ["serde"] }
 idattr-zkp = { path = "../idattr-zkp", features = ["serde"] }
 idattr-cred = { path = "../idattr-cred" }
+idattr-device = { path = "../idattr-device" }
 clap = { workspace = true }
 rand = { workspace = true }
 rand_chacha = { workspace = true }
 sha2 = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }
+ciborium = { workspace = true }
 
 [dev-dependencies]
 hex = { workspace = true }

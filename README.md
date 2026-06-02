@@ -106,9 +106,20 @@ Merkle federation (registry root → anchor root) across two independent backend
    output is itself the spendable possession outpoint (REQ-CHAIN-0001/0002, REQ-CHAIN-0051,
    REQ-BUILD-0010). Verified live against the Teranode regtest node (RPC `127.0.0.1:9292`) with a
    funded regtest key — accepted by `sendrawtransaction` and mined; see `idattr-onchain/ANCHOR_RECEIPT.md`.
-2. **Genuine hardware-attested issuance / device binding**: tying a credential to a real device key
-   needs the `scarcity-device-client` on **physical secure-element hardware** (see that project's
-   honesty note — the emulator gives software-grade attestation only).
+2. **Device binding** — interface + verifier **DONE** (`idattr-device`); genuine hardware still
+   needs real silicon. `idattr-device` defines the full attestation/binding interface: an
+   `Attestation` over the app measurement, device key, freshness nonce and non-exportable flag
+   (root-signed); a fail-closed `verify_attestation` (allowlisted measurement, fresh nonce, valid
+   root sig); a `device_cert_commitment(device_pub, measurement)` the issuer embeds in the
+   credential (`Issuer::issue_with_device`); and `bind` / `verify_binding` tying a presentation to
+   the attested, enrolled device under a fresh challenge. The flow + `idattr device` demo show an honest
+   presentation verifying while a **replay** (stale nonce) and a **leaked credential presented from
+   another device** are rejected. **Boundary kept honest:** `idattr-device`'s `SoftwareDeviceSee` is
+   a software emulation — its "non-exportable" key and attestation root are ordinary in-process
+   keys, **not** a secure element. Genuine non-exportability + a hardware-rooted attestation chain
+   require the `scarcity-device-client` (Android StrongBox/TEE) on **physical secure-element
+   hardware**, with the vendor attestation root verified off-device. The real quotes plug into this
+   same verifier interface.
 3. **Compact bulletproofs backend** — **DONE** (the bridge is wired). The in-repo range proof is
    self-contained and linear-size (32 `BitProof`s); the AnchorChain TS bulletproofs give a
    *logarithmic* proof of the *same* age statement. `anchorchain/packages/privacy/src/agebridge.ts`
@@ -130,6 +141,10 @@ Merkle federation (registry root → anchor root) across two independent backend
 - [x] `idattr-anchor` — federated anchoring (vaa-merkle + independent backend)
 - [x] `idattr-cli` — E2E + 10k-corpus generalization + scale check
 - [x] `idattr-svc` + Docker compose — issuer/registry/verifier services + acceptance client
+- [x] `idattr-device` — device-binding interface: attestation (measurement allowlist, fresh nonce,
+      non-exportable, root-signed) + presentation binding to the issuer-certified device. Software
+      SEE here; genuine hardware via `scarcity-device-client`. `idattr device` demo shows replay and
+      leaked-credential rejection.
 - [x] Live on-chain broadcast of anchor roots — **done** (Teranode regtest), via the note-anchoring
       template (**no `OP_RETURN`**). See the companion `idattr-onchain` crate and its
       `ANCHOR_RECEIPT.md`: a real registry root `700e28d3…41d74d4` committed in tx `068093ae…97840580`
