@@ -109,9 +109,16 @@ Merkle federation (registry root → anchor root) across two independent backend
 2. **Genuine hardware-attested issuance / device binding**: tying a credential to a real device key
    needs the `scarcity-device-client` on **physical secure-element hardware** (see that project's
    honesty note — the emulator gives software-grade attestation only).
-3. **Compact bulletproofs backend**: the in-repo range proof is self-contained (linear-size) and
-   sound; federating to the AnchorChain TS bulletproofs gives a constant-size proof of the *same*
-   statement. Wiring that bridge is a follow-up; the predicate and verifier interfaces are in place.
+3. **Compact bulletproofs backend** — **DONE** (the bridge is wired). The in-repo range proof is
+   self-contained and linear-size (32 `BitProof`s); the AnchorChain TS bulletproofs give a
+   *logarithmic* proof of the *same* age statement. `anchorchain/packages/privacy/src/agebridge.ts`
+   (`proveAgeAtLeastBP` / `verifyAgeAtLeastBP`) expresses this crate's exact predicate on the
+   secp256k1 Bulletproof: the verifier recomputes `C_delta = threshold·G − C_birth` from the issuer
+   commitment, so soundness is identical to `prove_age_at_least` / `verify_age_at_least` here. The
+   two backends are over different groups (Ristretto vs secp256k1), so the bridge federates the
+   *statement*, not a shared commitment — to use it the issuer also commits the birth year in
+   secp256k1. Verified: 6 tests on the same vector (birth 1990 / threshold 2005), proof is 5
+   inner-product rounds for 32 bits vs. 32 linear `BitProof`s here.
 4. **Real document/biometric capture & issuer roots**: production issuance needs the issuer's signing
    keys and a real document-/photo-ingestion pipeline; here issuers are seeded deterministically.
 

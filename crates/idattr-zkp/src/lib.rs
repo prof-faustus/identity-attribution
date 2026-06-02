@@ -16,8 +16,13 @@
 //!   used to bind a revealed image/photo hash to the issuer-committed one ([`prove_image_binding`]).
 //!
 //! These are deliberately self-contained (no external proof-system dependency) so the whole
-//! thing compiles and is auditable; a holder can additionally federate to the AnchorChain
-//! bulletproofs backend for a compact proof of the same statement (see the workspace bridge).
+//! thing compiles and is auditable. The age range proof here is linear (one `BitProof` per
+//! bit); a holder can federate to the AnchorChain Bulletproofs backend for a *logarithmic* proof
+//! of the **same** age statement — see `anchorchain/packages/privacy/src/agebridge.ts`
+//! (`proveAgeAtLeastBP` / `verifyAgeAtLeastBP`), whose verifier recomputes `C_delta` from the
+//! issuer commitment exactly as [`verify_age_at_least`] does. The two backends are over different
+//! groups (Ristretto here, secp256k1 there), so the bridge federates the statement, not a shared
+//! commitment: to use it the issuer also commits the birth year in secp256k1.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
