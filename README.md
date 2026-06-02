@@ -122,4 +122,7 @@ Merkle federation (registry root → anchor root) across two independent backend
 - [x] `idattr-anchor` — federated anchoring (vaa-merkle + independent backend)
 - [x] `idattr-cli` — E2E + 10k-corpus generalization + scale check
 - [x] `idattr-svc` + Docker compose — issuer/registry/verifier services + acceptance client
-- [ ] Live on-chain broadcast of anchor roots (needs the Teranode regtest node + a funded key)
+- [x] Live on-chain broadcast of anchor roots — **done** (Teranode regtest). See the companion
+      `idattr-onchain` crate and its `ANCHOR_RECEIPT.md`: a real registry root
+      `700e28d3…41d74d4` committed in tx `1a6b2af7…87c1e`, mined into block 207, spending a 50 BSV
+      coinbase with a node-accepted BIP143/FORKID signature.
