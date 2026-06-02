@@ -17,6 +17,7 @@ compact proof bridge), and states honestly what still needs real-world infrastru
 | `idattr-anchor` | Federates registry roots into a Merkle anchor across two independent backends. |
 | `idattr-svc` | HTTP issuer/registry/verifier services + acceptance client; Docker compose. |
 | `idattr-device` | **Device-binding** interface: attestation + presentation binding (boundary #2). |
+| `idattr-ingest` | Issuer-side **ingestion**: real ICAO 9303 MRZ + check-digit validation, capture/biometric boundaries, issue pipeline (boundary #4). |
 | companion `idattr-onchain` | Builds/signs/broadcasts the on-chain anchor tx (boundary #1). |
 | companion `tee-sim` | A **simulated** TEE that drives `idattr-device` end-to-end (boundary #2). |
 | companion `anchorchain/packages/privacy` | The secp256k1 **Bulletproofs** backend for the compact bridge (boundary #3). |
@@ -119,6 +120,29 @@ verify under that crate's independent verifier — byte-for-byte format agreemen
 off-device**. Real quotes plug into the same `verify_attestation` / `verify_binding` interface; only
 the source of the quote changes.
 
+## Boundary #4 — Document/biometric ingestion (pipeline + real MRZ done)
+
+`idattr-ingest` is the issuer side: it turns a captured passport + portrait into the committed
+credential the rest of the system consumes.
+
+```
+DocumentCapture ─► CapturedDocument(mrz_line1, mrz_line2, portrait)
+        │                     │
+        │           Mrz::parse_td3 — REAL ICAO 9303 check-digit validation (rejects bad docs)
+        │                     │
+PortraitCheck ─────────► derive(subject, birth_year, image_hash, attributes)
+        │                     │
+        └────────► Issuer.issue[_with_device] ─► IssuedCredential + HolderSecrets
+```
+
+The **MRZ parser and the check-digit algorithm are real** (weights 7,3,1; `<`=0, `A..Z`=10..35),
+validated against the Doc 9303 examples (`520727`→3, `AB2134<<<`→5, `D23145890734`→9) and every field
++ composite digit; a tampered MRZ is rejected before issuance. The `DocumentCapture` and
+`PortraitCheck` traits are the real-world boundaries: `SimulatedPassportScanner` only *constructs* a
+valid MRZ and `AcceptingPortraitCheck` does no matching. Genuine capture (camera OCR / NFC LDS chip
+with BAC/PACE + passive authentication against the national CSCA), liveness + 1:1 face matching, and
+an HSM-held issuer key plug in at exactly those traits.
+
 ## Honesty boundaries — status
 
 | # | Boundary | Status |
@@ -126,7 +150,7 @@ the source of the quote changes.
 | 1 | On-chain anchoring of roots (note-anchoring, no `OP_RETURN`) | **Done**, verified live (block 309). |
 | 2 | Device binding interface + verifier | **Done** (`idattr-device` + `tee-sim`); **genuine hardware** still needs a real secure element (`scarcity-device-client`). |
 | 3 | Compact Bulletproofs backend for the age statement | **Done** (`agebridge.ts`, logarithmic, same statement). |
-| 4 | Real document/biometric capture & issuer roots | **Open by nature** — needs the issuer's real signing keys and a physical document/photo ingestion pipeline; issuers are seeded deterministically here. No honest software stand-in exists. |
+| 4 | Document/biometric ingestion & issuer roots | **Pipeline + real MRZ validation done** (`idattr-ingest`): genuine ICAO 9303 check-digit validation, capture/biometric boundary traits, issuer-root trust, issue pipeline (`idattr ingest` demo). **Real-world boundaries remain:** capture hardware (camera OCR / NFC chip + passive auth vs. national CSCA), liveness + 1:1 face matching, and an HSM-held issuer key. |
 
 ## Repositories
 

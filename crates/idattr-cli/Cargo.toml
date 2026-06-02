@@ -21,6 +21,7 @@ idattr-smt = { path = "../idattr-smt", features = ["serde"] }
 idattr-zkp = { path = "../idattr-zkp", features = ["serde"] }
 idattr-cred = { path = "../idattr-cred" }
 idattr-device = { path = "../idattr-device" }
+idattr-ingest = { path = "../idattr-ingest" }
 clap = { workspace = true }
 rand = { workspace = true }
 rand_chacha = { workspace = true }

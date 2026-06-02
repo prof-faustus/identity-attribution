@@ -557,6 +557,7 @@ dependencies = [
  "hex",
  "idattr-cred",
  "idattr-device",
+ "idattr-ingest",
  "idattr-smt",
  "idattr-zkp",
  "rand 0.8.6",
@@ -589,6 +590,19 @@ dependencies = [
  "rand 0.8.6",
  "rand_chacha 0.3.1",
  "serde",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "idattr-ingest"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "idattr-cred",
+ "idattr-zkp",
+ "rand 0.8.6",
+ "rand_chacha 0.3.1",
  "sha2",
  "thiserror",
 ]

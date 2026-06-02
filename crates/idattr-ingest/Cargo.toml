@@ -1,0 +1,20 @@
+[package]
+name = "idattr-ingest"
+description = "Issuer-side document/biometric ingestion pipeline for identity attribution: a real ICAO 9303 (TD3/MRZ) parser with check-digit validation, pluggable capture and biometric-check boundaries (real hardware/SDKs drop in; simulated backends provided), and issuer-root trust. Turns a captured passport + portrait into an issued, committed credential."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+idattr-cred = { path = "../idattr-cred" }
+sha2 = { workspace = true }
+rand = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+idattr-zkp = { path = "../idattr-zkp" }
+rand_chacha = { workspace = true }
+hex = { workspace = true }

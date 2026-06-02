@@ -5,6 +5,7 @@
 //!              the system generalises to *any* identity, not a hardcoded example.
 //! * `scale`  — show that per-identity cost is flat as the population grows (the indefinite-scale claim).
 //! * `device` — bind a presentation to an attested device; show replay and leaked-credential rejection.
+//! * `ingest` — validate a (simulated) scanned passport MRZ, issue + enrol, then prove + verify.
 
 #![forbid(unsafe_code)]
 
@@ -15,6 +16,7 @@ use clap::{Parser, Subcommand};
 use idattr_cred::{identity_key, leaf_value, IssuedCredential, Issuer};
 use idattr_device::{AttestationPolicy, SoftwareDeviceSee};
 use idattr_flow::{make_bundle, make_device_bound_bundle, verify_bundle, verify_device_bound_bundle};
+use idattr_ingest::{AcceptingPortraitCheck, IngestPipeline, SimulatedPassportScanner};
 use idattr_smt::Smt;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha20Rng;
@@ -55,6 +57,8 @@ enum Cmd {
     },
     /// Device-bound presentation: bind a proof to an attested device and show replay/leak rejection.
     Device,
+    /// Ingest a (simulated) scanned passport: validate the MRZ, issue, enrol, then prove + verify.
+    Ingest,
 }
 
 fn hx(b: &[u8]) -> String {
@@ -72,6 +76,7 @@ fn main() -> Result<()> {
         } => corpus(count, seed, year, min_age),
         Cmd::Scale { steps, seed } => scale(&steps, seed),
         Cmd::Device => device_demo(),
+        Cmd::Ingest => ingest_demo(),
     }
 }
 
@@ -224,6 +229,62 @@ fn device_demo() -> Result<()> {
     );
 
     println!("\nDevice binding holds: presentations are tied to the enrolled, attested device and to a fresh challenge.");
+    Ok(())
+}
+
+fn ingest_demo() -> Result<()> {
+    let mut rng = ChaCha20Rng::seed_from_u64(2024);
+    let issuer = Issuer::from_seed([5u8; 32]);
+    let mut smt = Smt::new();
+
+    println!("== SCARCITY identity attribution — document ingestion (issuer side) ==\n");
+    println!("NOTE: the passport scanner here is SIMULATED — it constructs a valid ICAO 9303 MRZ from");
+    println!("fields. The MRZ parse + check-digit validation is REAL. Genuine capture (camera OCR / NFC");
+    println!("chip read + passive auth), liveness + face matching, and an HSM-held issuer key are the");
+    println!("real-world boundaries (see idattr-ingest honesty notes).\n");
+
+    // A (simulated) scanned passport + portrait.
+    let scanner = SimulatedPassportScanner {
+        nationality: "GBR".into(),
+        document_number: "L898902C3".into(),
+        dob_yymmdd: "740812".into(), // 1974-08-12
+        sex: 'F',
+        expiry_yymmdd: "401231".into(),
+        surname: "ERIKSSON".into(),
+        given_names: "ANNA MARIA".into(),
+        portrait: b"<<synthetic-portrait-bytes>>".to_vec(),
+    };
+
+    let mut pipe = IngestPipeline {
+        capture: scanner,
+        biometrics: AcceptingPortraitCheck,
+        issuer: &issuer,
+        policy_version: 1,
+        issued_epoch: 1_700_000_000,
+    };
+    let (cred, secrets, derived) = pipe.enrol(None, &mut rng)?;
+
+    println!("MRZ validated (all check digits OK). Derived for issuance:");
+    println!("  subject          : {}", String::from_utf8_lossy(&derived.subject));
+    println!("  birth year (MRZ) : {} (committed, not in cleartext)", derived.birth_year);
+    println!("  portrait hash    : {}", hx(&derived.image_hash));
+    println!("  attributes       : {:?}", derived.attributes);
+
+    let key = identity_key(&cred.public.subject);
+    smt.insert(&key, &leaf_value(&cred));
+    let root = smt.root();
+    println!("  credential digest: {}", hx(&leaf_value(&cred)));
+    println!("  registry root    : {}\n", hx(&root));
+
+    let bundle = make_bundle(&cred, &secrets, &smt, 2026, 21, &mut rng)?;
+    let report = verify_bundle(&bundle, &issuer.verifying_key(), &root, 2026, 21);
+    println!("Verifier checks the resulting credential:");
+    println!("  [{}] issuer signature genuine", tick(report.issuer_ok));
+    println!("  [{}] enrolled in registry", tick(report.inclusion_ok));
+    println!("  [{}] age >= 21 in 2026 (ZK; birth year hidden)", tick(report.age_ok));
+    println!("  [{}] presented photo == enrolled (ZK)", tick(report.image_ok));
+    println!("\ningestion -> attribution {}", if report.all_ok() { "VERIFIED" } else { "REJECTED" });
+    anyhow::ensure!(report.all_ok(), "ingested credential failed verification");
     Ok(())
 }
 

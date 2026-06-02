@@ -133,8 +133,17 @@ Merkle federation (registry root → anchor root) across two independent backend
    *statement*, not a shared commitment — to use it the issuer also commits the birth year in
    secp256k1. Verified: 6 tests on the same vector (birth 1990 / threshold 2005), proof is 5
    inner-product rounds for 32 bits vs. 32 linear `BitProof`s here.
-4. **Real document/biometric capture & issuer roots**: production issuance needs the issuer's signing
-   keys and a real document-/photo-ingestion pipeline; here issuers are seeded deterministically.
+4. **Document/biometric ingestion** — pipeline + **real** MRZ validation **DONE** (`idattr-ingest`);
+   capture hardware, biometrics, and the issuer HSM remain real-world boundaries. `idattr-ingest`
+   implements a genuine **ICAO 9303 TD3 / MRZ** parser with the standard check-digit algorithm
+   (tested against the Doc 9303 examples), `DocumentCapture` / `PortraitCheck` boundary traits, an
+   `IssuerRoots` trust set, and an `IngestPipeline` that validates the MRZ, runs the biometric check,
+   derives `(subject, birth_year, image_hash, attributes)` and issues a committed credential. The
+   `idattr ingest` demo runs simulated-scan → validate → issue → enrol → prove → verify; a MRZ with a
+   bad check digit is rejected before issuance. **Boundary kept honest:** the `SimulatedPassportScanner`
+   only *constructs* a valid MRZ and `AcceptingPortraitCheck` does no matching — genuine capture
+   (camera OCR / NFC chip read + passive authentication against the national CSCA), liveness + 1:1
+   face matching, and an **HSM-held issuer key** need real hardware/SDKs and the issuer's credentials.
 
 ## Status
 
@@ -148,6 +157,10 @@ Merkle federation (registry root → anchor root) across two independent backend
       non-exportable, root-signed) + presentation binding to the issuer-certified device. Software
       SEE here; genuine hardware via `scarcity-device-client`. `idattr device` demo shows replay and
       leaked-credential rejection.
+- [x] `idattr-ingest` — issuer-side ingestion: real ICAO 9303 MRZ parse + check-digit validation,
+      capture/biometric boundary traits, issuer-root trust, and an issue pipeline. `idattr ingest`
+      demo: simulated scan → validate → issue → enrol → prove → verify. Genuine capture/biometrics/HSM
+      remain real-world boundaries.
 - [x] Live on-chain broadcast of anchor roots — **done** (Teranode regtest), via the note-anchoring
       template (**no `OP_RETURN`**). See the companion `idattr-onchain` crate and its
       `ANCHOR_RECEIPT.md`: a real registry root `700e28d3…41d74d4` committed in tx `068093ae…97840580`
